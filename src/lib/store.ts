@@ -22,7 +22,7 @@ import type {
 } from "./types";
 import { EMPTY_PROJECT, LINE_KINDS, CABLE_IDS, isAerialOp, isCableType, type CableWork, type LineKind } from "./types";
 import { uid } from "./utils";
-import { constrainCardinal, footageSpans, haversineFeet, lineLossNote, normalizeBox, notesWithLoss, pathFootage, pathMidpoint, roundFeet } from "./geo";
+import { constrainCardinal, haversineFeet, lineLossNote, normalizeBox, notesWithLoss, pathFootage, roundFeet, spanAlong } from "./geo";
 import { optimizeLayout, layoutNotes } from "./optimize";
 import { defaultPointName, allowedCables, allowsEmpty, canResize, isLineKind, isPedType, isPipeRole, isPointKind, isSnapTarget, isVaultType, pedestalDir } from "./presets";
 
@@ -63,8 +63,8 @@ interface PlantState extends PlantProject {
   openEgg: () => void;
   closeEgg: () => void;
   addNote: (at: LatLng, anchor: LatLng | null) => void;
-  addRef: (target: { type: "line" | "point"; id: string }) => void;
-  updateNote: (id: string, patch: Partial<Pick<NoteRef, "at" | "anchor" | "callout" | "text" | "side" | "span">>) => void;
+  addRef: (target: { type: "line" | "point" | "overlay"; id: string }) => void;
+  updateNote: (id: string, patch: Partial<Pick<NoteRef, "at" | "anchor" | "callout" | "text" | "side" | "span" | "along">>) => void;
   updateBoard: (patch: Partial<NoteBoard>) => void;
   addFrame: (frame: FrameFeature) => void;
   updateFrame: (id: string, patch: Partial<Omit<FrameFeature, "id">>) => void;
@@ -115,7 +115,7 @@ interface PlantState extends PlantProject {
   updateLine: (
     id: string,
     patch: Partial<
-      Pick<LineFeature, "notes" | "name" | "parallel" | "joinEnds" | "intoSlot" | "cables" | "slot1" | "slot2" | "fiberCount" | "fiberCount2" | "fiberCounts" | "emptyPipe" | "remove" | "fiberUnit" | "overrideFootage" | "footageText" | "hideLegend" | "hideFootage" | "hideCable" | "labelSize" | "pipeRoles" | "occupied" | "hideSpan" | "aerialMode" | "strandOnly" | "strandWreck" | "coaxTag" | "workOps" | "cableWork" | "wreckOut" | "callout" | "calloutDirs" | "calloutSteps" | "stroke" | "weight" | "existing" | "mark">
+      Pick<LineFeature, "notes" | "name" | "parallel" | "joinEnds" | "intoSlot" | "cables" | "slot1" | "slot2" | "fiberCount" | "fiberCount2" | "fiberCounts" | "emptyPipe" | "remove" | "fiberUnit" | "overrideFootage" | "footageText" | "hideLegend" | "hideFootage" | "hideCable" | "labelSize" | "pipeRoles" | "occupied" | "hideSpan" | "aerialMode" | "strandOnly" | "strandWreck" | "coaxTags" | "workOps" | "cableWork" | "wreckOut" | "callout" | "calloutDirs" | "calloutSteps" | "stroke" | "weight" | "existing" | "mark">
     >,
   ) => void;
   updatePoint: (id: string, patch: Partial<Pick<PointFeature, "name" | "description" | "labelSide" | "riser" | "anchors" | "newAttach" | "makeReady" | "remove" | "hideLegend" | "pedType" | "pedRotate" | "vaultType" | "size" | "labelSize">>) => void;
@@ -163,7 +163,7 @@ function countedCables(value: unknown, legacy: unknown, allowed: Set<string>, ca
   const counts = new Map<CableType, number>();
   for (const id of raw) {
     if (!isCable(id) || (allowed.size > 0 && !allowed.has(id))) continue;
-    counts.set(id, Math.min(id === "strand" || id === "coax" ? 1 : cap, (counts.get(id) ?? 0) + 1));
+    counts.set(id, Math.min(id === "strand" ? 2 : id === "coax" ? 5 : cap, (counts.get(id) ?? 0) + 1));
   }
   return CABLE_IDS.filter((id) => counts.has(id)).flatMap((id) => Array.from({ length: counts.get(id) ?? 0 }, () => id));
 }
@@ -194,8 +194,6 @@ function cableFields(line: Partial<LineFeature> & { cable?: unknown }): Pick<
   }
   if (slot1 !== "" && slot1 !== "empty" && line.kind && !allowed.has(slot1)) slot1 = "";
   if (slot2 !== "" && slot2 !== "empty" && line.kind && !allowed.has(slot2)) slot2 = "";
-  if (slot1 === "strand" && slot2 === "strand") slot2 = "";
-  if (slot1 === "coax" && slot2 === "coax") slot2 = "";
   return {
     slot1: parallel ? slot1 : "",
     slot2: parallel ? slot2 : "",
@@ -293,6 +291,25 @@ function objectSizeOf(kind: PointKind, raw: unknown): ObjectSize {
   return "std";
 }
 
+function cleanCoax(value: unknown): string {
+  return typeof value === "string" ? value.replace(/[^\w ./-]/g, "").slice(0, 6) : "";
+}
+
+function coaxTagsOf(
+  line: { cables?: CableType[]; coaxTags?: string[]; coaxTag?: string },
+  fields: { cables: CableType[]; slot1: SlotChoice; slot2: SlotChoice },
+  parallel: boolean,
+): string[] {
+  const raw = Array.isArray(line.coaxTags) ? line.coaxTags.map(cleanCoax) : [];
+  const legacy = cleanCoax(line.coaxTag);
+  const prior = raw.length > 0 ? raw : legacy ? [legacy] : [];
+  if (parallel) return [fields.slot1 === "coax" ? prior[0] || legacy : "", fields.slot2 === "coax" ? prior[1] || "" : ""];
+  const old = Array.isArray(line.cables) ? line.cables : [];
+  const seq = prior.length === old.length ? old.flatMap((id, index) => (id === "coax" ? [prior[index] || ""] : [])) : prior;
+  let n = 0;
+  return fields.cables.map((id) => (id === "coax" ? seq[n++] || "" : ""));
+}
+
 function isLatLng(value: unknown): value is LatLng {
   if (!value || typeof value !== "object") return false;
   const v = value as LatLng;
@@ -305,6 +322,7 @@ function sanitizeProject(raw: Partial<PlantProject>): Snapshot & Pick<PlantProje
     if (!line || !isLineKind(line.kind) || !Array.isArray(line.path)) continue;
     const path = line.path.filter(isLatLng);
     if (path.length < 2) continue;
+    const fields = cableFields(line);
     lines.push(stampLoss({
       id: typeof line.id === "string" ? line.id : uid(),
       path,
@@ -312,7 +330,7 @@ function sanitizeProject(raw: Partial<PlantProject>): Snapshot & Pick<PlantProje
       parallel: line.parallel === true,
       joinEnds: line.joinEnds === true,
       intoSlot: line.intoSlot === 1 || line.intoSlot === 2 || line.intoSlot === 3 ? line.intoSlot : 0,
-      ...cableFields(line),
+      ...fields,
       emptyPipe: line.emptyPipe === true && allowsEmpty(line.kind),
       remove: line.remove === true,
       fiberUnit: line.fiberUnit === "km" ? "km" : "ft",
@@ -334,7 +352,7 @@ function sanitizeProject(raw: Partial<PlantProject>): Snapshot & Pick<PlantProje
       hideSpan: line.hideSpan === true,
       hideCable: line.hideCable === true,
       strandWreck: line.strandWreck === true,
-      coaxTag: typeof line.coaxTag === "string" ? line.coaxTag.replace(/[^\w ./-]/g, "").slice(0, 6) : "",
+      coaxTags: coaxTagsOf(line, fields, line.parallel === true),
       stroke: line.kind === "line" && /^#[0-9a-f]{6}$/i.test(line.stroke ?? "") ? line.stroke : "",
       weight: line.kind === "line" && (line.weight === 1.5 || line.weight === 3 || line.weight === 6) ? line.weight : 0,
       existing: line.kind === "line" && line.existing === true,
@@ -431,7 +449,8 @@ function sanitizeProject(raw: Partial<PlantProject>): Snapshot & Pick<PlantProje
       text: typeof note.text === "string" ? note.text : "",
       side: note.side === "bottom" || note.side === "left" || note.side === "right" ? note.side : "top",
       span: Number.isFinite(note.span) ? Math.max(0, Math.round(note.span)) : 0,
-      target: note.target && (note.target.type === "line" || note.target.type === "point") && typeof note.target.id === "string" ? { type: note.target.type, id: note.target.id } : null,
+      along: note.along === 0.25 || note.along === 0.75 ? note.along : 0.5,
+      target: note.target && (note.target.type === "line" || note.target.type === "point" || note.target.type === "overlay") && typeof note.target.id === "string" ? { type: note.target.type, id: note.target.id } : null,
     });
   }
   const boardRaw = raw.board as (Partial<NoteBoard> & { lat?: number; lng?: number; w?: number; h?: number; x?: number; y?: number }) | null | undefined;
@@ -490,15 +509,9 @@ function sanitizeProject(raw: Partial<PlantProject>): Snapshot & Pick<PlantProje
   };
 }
 
-function lineSpanAt(line: LineFeature, points: PointFeature[], index: number): { at: LatLng; count: number; span: number } | null {
+function lineSpanAt(line: LineFeature, points: PointFeature[], index: number, along = 0.5): { at: LatLng; count: number; span: number } | null {
   const gear = points.filter((point) => point.kind === "pedestal" || point.kind === "vault" || point.kind === "mdu" || point.kind === "pole").map((point) => point.position);
-  const spans = footageSpans(line.path, gear, line.splits ?? [], (line.dots ?? []).map((dot) => dot.at));
-  if (spans.length === 0) {
-    const mid = pathMidpoint(line.path);
-    return mid ? { at: mid, count: 1, span: 0 } : null;
-  }
-  const span = Math.max(0, Math.min(spans.length - 1, index));
-  return { at: spans[span]?.labelAt ?? spans[0]!.labelAt, count: spans.length, span };
+  return spanAlong(line.path, gear, line.splits ?? [], index, along);
 }
 
 function beside(anchor: LatLng, side: LabelSide, zoom: number): LatLng {
@@ -595,7 +608,7 @@ export const usePlantStore = create<PlantState>()(
         if (!isLatLng(at)) return;
         const s = get();
         const n = s.notes.reduce((max, note) => Math.max(max, note.n), 0) + 1;
-        const note: NoteRef = { id: uid(), n, at, anchor: isLatLng(anchor) ? anchor : null, callout: false, text: "", side: "top", span: 0, target: null };
+        const note: NoteRef = { id: uid(), n, at, anchor: isLatLng(anchor) ? anchor : null, callout: false, text: "", side: "top", span: 0, along: 0.5, target: null };
         const board = s.board ?? defaultBoard(s.view);
         set({
           ...commit(s, { notes: [...s.notes, note], board }),
@@ -605,25 +618,34 @@ export const usePlantStore = create<PlantState>()(
       addRef: (target) => {
         const s = get();
         let anchor: LatLng | null = null;
+        let at: LatLng | null = null;
         let span = 0;
-        if (target.type === "point") anchor = s.points.find((point) => point.id === target.id)?.position ?? null;
-        else {
+        if (target.type === "point") {
+          anchor = s.points.find((point) => point.id === target.id)?.position ?? null;
+          at = anchor ? beside(anchor, "top", s.view.zoom) : null;
+        } else if (target.type === "overlay") {
+          const overlay = s.overlays.find((item) => item.id === target.id);
+          if (!overlay) return;
+          at = { lat: (overlay.south + overlay.north) / 2, lng: (overlay.west + overlay.east) / 2 };
+        } else {
           const line = s.lines.find((item) => item.id === target.id);
-          const placed = line ? lineSpanAt(line, s.points, 0) : null;
+          const placed = line ? lineSpanAt(line, s.points, 0, 0.5) : null;
           anchor = placed?.at ?? null;
           span = placed?.span ?? 0;
+          at = anchor ? beside(anchor, "top", s.view.zoom) : null;
         }
-        if (!anchor) return;
+        if (!at) return;
         const n = s.notes.reduce((max, note) => Math.max(max, note.n), 0) + 1;
         const note: NoteRef = {
           id: uid(),
           n,
-          at: beside(anchor, "top", s.view.zoom),
+          at,
           anchor,
           callout: false,
           text: "",
           side: "top",
           span,
+          along: 0.5,
           target,
         };
         set({
@@ -636,23 +658,27 @@ export const usePlantStore = create<PlantState>()(
           notes: get().notes.map((note) => {
             if (note.id !== id) return note;
             const side = patch.side ?? note.side ?? "top";
+            const along = patch.along === 0.25 || patch.along === 0.75 || patch.along === 0.5 ? patch.along : note.along === 0.25 || note.along === 0.75 ? note.along : 0.5;
             let span = patch.span ?? note.span ?? 0;
             let anchor = patch.anchor === null ? null : patch.anchor ?? note.anchor;
-            if (patch.span != null && note.target?.type === "line") {
+            if ((patch.span != null || patch.along != null) && note.target?.type === "line") {
               const line = get().lines.find((item) => item.id === note.target?.id);
-              const placed = line ? lineSpanAt(line, get().points, patch.span) : null;
+              const placed = line ? lineSpanAt(line, get().points, patch.span ?? note.span ?? 0, along) : null;
               if (placed) {
                 span = placed.span;
                 anchor = placed.at;
               }
             }
-            const moved = patch.side != null || patch.span != null;
+            if (note.target?.type === "overlay") anchor = null;
+            const moved = patch.side != null || patch.span != null || patch.along != null;
             return {
               ...note,
               ...patch,
               side,
               span,
+              along,
               anchor,
+              callout: note.target?.type === "overlay" ? false : patch.callout ?? note.callout,
               at: patch.at ?? (moved && anchor ? beside(anchor, side, get().view.zoom) : note.at),
             };
           }),
@@ -988,7 +1014,7 @@ export const usePlantStore = create<PlantState>()(
             aerialMode: "new",
             strandOnly: false,
             strandWreck: false,
-            coaxTag: "",
+            coaxTags: [],
             workOps: [],
             cableWork: [],
             wreckOut: false,

@@ -404,8 +404,7 @@ export interface FootageSpan {
   showCable: boolean;
 }
 
-/** Split at turns over 30°, snapped equipment, and perpendicular line joins. Totals still use the whole path. */
-export function footageSpans(path: LatLng[], gear: LatLng[] = [], splits: LatLng[] = [], joints: LatLng[] = []): FootageSpan[] {
+function footageSlices(path: LatLng[], gear: LatLng[] = [], splits: LatLng[] = []): { slice: LatLng[]; a: number; b: number }[] {
   const marked = pathWithSplits(path, splits);
   if (marked.length < 2) return [];
   const cuts: number[] = [0];
@@ -420,30 +419,52 @@ export function footageSpans(path: LatLng[], gear: LatLng[] = [], splits: LatLng
     if (snapped || delta >= TURN_SPLIT_DEG) cuts.push(i);
   }
   cuts.push(marked.length - 1);
-
-  const spans: (FootageSpan & { a: number; b: number })[] = [];
+  const slices: { slice: LatLng[]; a: number; b: number }[] = [];
   for (let c = 0; c < cuts.length - 1; c++) {
     const start = cuts[c] ?? 0;
     const end = cuts[c + 1] ?? start;
     const slice = marked.slice(start, end + 1);
-    if (slice.length < 2) continue;
-    const feet = pathFootage(slice);
-    if (feet < 1) continue;
-    const from = slice[0];
-    const to = slice[slice.length - 1];
-    if (!from || !to) continue;
-    spans.push({
-      feet,
+    if (slice.length < 2 || pathFootage(slice) < 1) continue;
+    if (!slice[0] || !slice[slice.length - 1]) continue;
+    slices.push({ slice, a: start, b: end });
+  }
+  return slices;
+}
+
+/** A point partway along one footage span. t is 0.25, 0.5, or 0.75. */
+export function spanAlong(path: LatLng[], gear: LatLng[] = [], splits: LatLng[] = [], index = 0, t = 0.5): { at: LatLng; count: number; span: number } | null {
+  const frac = t === 0.25 || t === 0.75 ? t : 0.5;
+  const pieces = footageSlices(path, gear, splits);
+  if (pieces.length === 0) {
+    if (path.length < 2) return null;
+    return { at: alongPath(path, frac), count: 1, span: 0 };
+  }
+  const span = Math.max(0, Math.min(pieces.length - 1, Math.round(index)));
+  const slice = pieces[span]?.slice;
+  if (!slice) return null;
+  return { at: alongPath(slice, frac), count: pieces.length, span };
+}
+
+/** Split at turns over 30°, snapped equipment, and perpendicular line joins. Totals still use the whole path. */
+export function footageSpans(path: LatLng[], gear: LatLng[] = [], splits: LatLng[] = [], joints: LatLng[] = []): FootageSpan[] {
+  const marked = pathWithSplits(path, splits);
+  if (marked.length < 2) return [];
+  const pieces = footageSlices(path, gear, splits);
+  const spans: (FootageSpan & { a: number; b: number })[] = pieces.map(({ slice, a, b }) => {
+    const from = slice[0]!;
+    const to = slice[slice.length - 1]!;
+    return {
+      feet: pathFootage(slice),
       labelAt: alongPath(slice, 0.5),
       cableAt: alongPath(slice, 0.28),
       cableAt2: alongPath(slice, 0.78),
       from,
       to,
       showCable: false,
-      a: start,
-      b: end,
-    });
-  }
+      a,
+      b,
+    };
+  });
   const objectCuts = [0];
   for (let i = 1; i < marked.length - 1; i++) {
     const here = marked[i];
@@ -1439,6 +1460,12 @@ export function tieBypasses(
   return figures;
 }
 
+export function strandSplit(count: number, wreckFirst: boolean): { news: number; wrecks: number } {
+  if (count <= 0) return { news: 0, wrecks: 0 };
+  if (count === 1) return wreckFirst ? { news: 0, wrecks: 1 } : { news: 1, wrecks: 0 };
+  return { news: 1, wrecks: 1 };
+}
+
 export function cableTag(cable: CableType, fiberCount: string): string {
   if (cable === "625") return ".625";
   if (cable === "875") return ".875";
@@ -1513,11 +1540,12 @@ function workLabel(ops: { op: "de" | "re" | "ol"; tag?: string }[]): string {
 }
 
 function aerialDetail(
-  line: Pick<LineFeature, "kind" | "parallel" | "cables" | "slot1" | "slot2" | "fiberCount" | "fiberCount2" | "aerialMode" | "strandOnly" | "strandWreck" | "coaxTag" | "workOps" | "cableWork">,
+  line: Pick<LineFeature, "kind" | "parallel" | "cables" | "slot1" | "slot2" | "fiberCount" | "fiberCount2" | "aerialMode" | "strandOnly" | "strandWreck" | "coaxTags" | "workOps" | "cableWork">,
 ): string {
   const entries = cableEntries(line);
   if (line.aerialMode === "work") {
-    const strandLabel = entries.some((entry) => entry.cable === "strand") && !line.strandWreck ? "new strand" : "";
+    const strands = entries.filter((entry) => entry.cable === "strand").length;
+    const strandLabel = strandSplit(strands, line.strandWreck === true).news > 0 ? "new strand" : "";
     if (entries.length === 0) {
       const picked = (line.workOps ?? []).filter(isAerialOp);
       return workLabel(picked.map((op) => ({ op })));
@@ -1529,7 +1557,7 @@ function aerialDetail(
           const raw = line.cableWork?.[slot - 1]?.op;
           const op = isAerialOp(raw) ? raw : "re";
           if (!isAerialOp(op)) return [];
-          const count = id === "coax" ? line.coaxTag || "" : slot === 1 ? line.fiberCount : line.fiberCount2;
+          const count = id === "coax" ? line.coaxTags?.[slot - 1] || "" : slot === 1 ? line.fiberCount : line.fiberCount2;
           return [{ op, tag: cableTag(id, count) }];
         })
       : entries.flatMap((entry, index) => {
@@ -1537,15 +1565,15 @@ function aerialDetail(
           const raw = line.cableWork?.[index]?.op;
           const op = isAerialOp(raw) ? raw : "re";
           if (!isAerialOp(op)) return [];
-          return [{ op, tag: cableTag(entry.cable, entry.cable === "coax" ? line.coaxTag || "" : entry.count) }];
+          return [{ op, tag: cableTag(entry.cable, entry.cable === "coax" ? line.coaxTags?.[index] || "" : entry.count) }];
         });
     const parts = workParts(rows);
     return [parts.de, strandLabel, parts.rest].filter(Boolean).join("/");
   }
   if (line.strandOnly && entries.length === 0) return "strand only";
-  const bundle = entries.length >= 2 && entries.some((entry) => entry.cable === "fiber") && entries.some((entry) => entry.cable !== "fiber");
-  return groupedTags(entries.map((entry) => {
-    const tag = cableTag(entry.cable, entry.cable === "coax" ? line.coaxTag || "" : entry.count);
+  const bundle = entries.length >= 2 && entries.some((entry) => entry.cable === "fiber") && entries.some((entry) => entry.cable !== "fiber" && entry.cable !== "strand" && entry.cable !== "coax");
+  return groupedTags(entries.map((entry, index) => {
+    const tag = cableTag(entry.cable, entry.cable === "coax" ? line.coaxTags?.[index] || "" : entry.count);
     return bundle && entry.cable === "fiber" ? `OL ${tag}` : tag;
   }));
 }
@@ -1554,7 +1582,7 @@ export function spanParts(
   feet: number,
   line: Pick<
     LineFeature,
-    "parallel" | "cables" | "slot1" | "slot2" | "fiberCount" | "fiberCount2" | "emptyPipe" | "remove" | "kind" | "fiberUnit" | "aerialMode" | "strandOnly" | "strandWreck" | "coaxTag" | "workOps" | "cableWork" | "existing" | "mark"
+    "parallel" | "cables" | "slot1" | "slot2" | "fiberCount" | "fiberCount2" | "emptyPipe" | "remove" | "kind" | "fiberUnit" | "aerialMode" | "strandOnly" | "strandWreck" | "coaxTags" | "workOps" | "cableWork" | "existing" | "mark"
   >,
 ): { footage: string; detail: string } {
   if (line.kind === "line" && line.existing) {
@@ -1606,7 +1634,7 @@ export function spanLabel(
     | "aerialMode"
     | "strandOnly"
     | "strandWreck"
-    | "coaxTag"
+    | "coaxTags"
     | "workOps"
     | "cableWork"
     | "existing"

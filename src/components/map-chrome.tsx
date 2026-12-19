@@ -3,7 +3,7 @@ import L from "leaflet";
 import { usePlantStore } from "@/lib/store";
 import type { FrameFeature, LatLng, NoteBoard } from "@/lib/types";
 import { calloutAt, calloutFeet, footageSpans, haversineFeet, joinMask, objectSpans, offsetBeside, parallelOffsetFt, parallelPath, pathFootage, pathFrame, pathMidpoint, pointSlashMarks, readableRotation, reportedFeet, slashMarks, slotCableTag, spanCalloutDir, spanCalloutStep, spanParts, spanShownFeet, squareLine2 } from "@/lib/geo";
-import { isSnapTarget, joinsAtEnds, linePaint, linePreset, lineWeightOf, lineWidth, pointLabelColor, tintHex } from "@/lib/presets";
+import { isSnapTarget, joinsAtEnds, labelPaint, linePaint, linePreset, lineWeightOf, lineWidth, pointLabelColor, tintHex } from "@/lib/presets";
 import { pedestalIconDataUrl, pointIconDataUrl } from "@/lib/icons";
 import { escapeHtml } from "@/lib/utils";
 
@@ -326,14 +326,14 @@ function Board({
       }}
       onClick={(ev) => {
         ev.stopPropagation();
-        if (usePlantStore.getState().tool !== "select") return;
+        const state = usePlantStore.getState();
         if (!board.opened) {
-          const view = usePlantStore.getState().view;
+          const view = state.view;
           const world = 256 * 2 ** (Number.isFinite(view.zoom) ? view.zoom : 18);
           const cos = Math.max(0.2, Math.abs(Math.cos((view.lat * Math.PI) / 180)));
           const west = Math.min(board.west, board.east);
           const south = Math.min(board.south, board.north);
-          usePlantStore.getState().updateBoard({
+          state.updateBoard({
             opened: true,
             west,
             south,
@@ -341,7 +341,7 @@ function Board({
             north: south + (Math.max(56, notes.length * 22 + 12) / world) * 360 * cos,
           });
         }
-        usePlantStore.getState().select({ type: "board" });
+        state.select({ type: "board" });
       }}
       onPointerDown={(ev) => {
         if ((ev.target as HTMLElement).dataset.handle) return;
@@ -367,7 +367,7 @@ function Board({
               .sort((a, b) => a.n - b.n)
               .map((note) => (
                 <p key={note.n} className="mb-[0.35em] flex items-start gap-[0.4em] break-words whitespace-pre-wrap">
-                  <span className="mt-[0.1em] inline-grid size-[1.15em] shrink-0 place-items-center rounded-full bg-white text-[0.85em] font-extrabold text-[#111113] ring-1 ring-black">{note.n}</span>
+                  <span className="mt-[0.1em] inline-grid size-[1.15em] shrink-0 place-items-center rounded-full border border-white bg-transparent text-[0.85em] font-extrabold text-[#111113]" style={{ WebkitTextStroke: "2px #fff", paintOrder: "stroke fill" }}>{note.n}</span>
                   <span className="min-w-0 flex-1">{note.text}</span>
                 </p>
               ))
@@ -545,6 +545,7 @@ function FrameInset({
     for (const line of lines) {
       if (line.path.length < 2 || line.kind === "road") continue;
       const paint = linePaint(line);
+      const ink = labelPaint(line);
       const measured = pathFootage(line.path);
       const shown = reportedFeet(line);
       const size = line.labelSize || "md";
@@ -558,7 +559,7 @@ function FrameInset({
         if (line.callout) {
           const at = calloutAt(span.labelAt, spanCalloutDir(line.calloutDirs, index), calloutFeet(spanCalloutStep(line.calloutSteps, index)));
           L.polyline([[span.labelAt.lat, span.labelAt.lng], [at.lat, at.lng]], { color: tintHex(paint, 0.45), weight: 1, interactive: false }).addTo(group);
-          L.marker([at.lat, at.lng], { icon: textIcon(footage, detail, paint, true, size, 0), interactive: false, keyboard: false }).addTo(group);
+          L.marker([at.lat, at.lng], { icon: textIcon(footage, detail, ink, true, size, 0), interactive: false, keyboard: false }).addTo(group);
           return;
         }
         const mid = span.from;
@@ -567,7 +568,7 @@ function FrameInset({
         const offsetFt = Math.max(8, haversineFeet(mid, { lat: shifted.lat, lng: shifted.lng }));
         const at = line.parallel ? offsetBeside(span.labelAt, span.from, span.to, offsetFt * 0.35, -1) : span.labelAt;
         L.marker([at.lat, at.lng], {
-          icon: textIcon(footage, detail, paint, labelPlate, size, turnOf(inner, span.from, span.to, `${footage}${detail}`, size)),
+          icon: textIcon(footage, detail, ink, labelPlate, size, turnOf(inner, span.from, span.to, `${footage}${detail}`, size)),
           interactive: false,
           keyboard: false,
         }).addTo(group);
@@ -585,11 +586,11 @@ function FrameInset({
           const frame2 = pathFrame(span.slice, 0.58);
           if (tag1) {
             const at = offsetBeside(frame1.at, frame1.from, frame1.to, offsetFt * 0.35, -1);
-            L.marker([at.lat, at.lng], { icon: textIcon(tag1, "", paint, labelPlate, size, turnOf(inner, frame1.from, frame1.to, tag1, size)), interactive: false, keyboard: false }).addTo(group);
+            L.marker([at.lat, at.lng], { icon: textIcon(tag1, "", ink, labelPlate, size, turnOf(inner, frame1.from, frame1.to, tag1, size)), interactive: false, keyboard: false }).addTo(group);
           }
           if (tag2) {
             const at = offsetBeside(frame2.at, frame2.from, frame2.to, offsetFt, 1);
-            L.marker([at.lat, at.lng], { icon: textIcon(tag2, "", tintHex(paint, 0.42), labelPlate, size, turnOf(inner, frame2.from, frame2.to, tag2, size)), interactive: false, keyboard: false }).addTo(group);
+            L.marker([at.lat, at.lng], { icon: textIcon(tag2, "", tintHex(ink, 0.42), labelPlate, size, turnOf(inner, frame2.from, frame2.to, tag2, size)), interactive: false, keyboard: false }).addTo(group);
           }
         }
       }
@@ -606,12 +607,12 @@ function FrameInset({
     for (const note of notes) {
       if (!inFrame(frame, note.at) && !inFrame(frame, note.anchor)) continue;
       if (note.callout && note.anchor) {
-        L.polyline([[note.anchor.lat, note.anchor.lng], [note.at.lat, note.at.lng]], { color: "#f5d90a", weight: 1.25, dashArray: "2 3", interactive: false }).addTo(group);
+        L.polyline([[note.anchor.lat, note.anchor.lng], [note.at.lat, note.at.lng]], { color: "#ffffff", weight: 1.75, dashArray: "1 4", lineCap: "round", interactive: false }).addTo(group);
       }
       L.marker([note.at.lat, note.at.lng], {
         interactive: false,
         keyboard: false,
-        icon: L.divIcon({ className: "ref-badge-wrap", html: `<span class="ref-badge">${note.n}</span>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
+        icon: L.divIcon({ className: "ref-badge-wrap", html: `<span class="ref-hit"><span class="ref-badge">${note.n}</span></span>`, iconSize: [22, 22], iconAnchor: [11, 11] }),
       }).addTo(group);
     }
   }, [frame, lines, points, polygons, notes, labelPlate, zoom]);

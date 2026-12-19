@@ -1,7 +1,7 @@
 import type { CableType, CableWork, LineFeature, LineKind, PedType, PipeRole, PointFeature, PointKind, Tool, VaultType } from "./types";
 import { isAerialOp, isCableType } from "./types";
 import { LINE_KINDS, POINT_KINDS } from "./types";
-import { cableEntries, reportedFeet } from "./geo";
+import { cableEntries, reportedFeet, strandSplit } from "./geo";
 
 export const LINE_WIDTH = 3;
 export const DROP_WIDTH = 1.5;
@@ -24,6 +24,11 @@ export function linePaint(line: { kind: LineKind; aerialMode?: string; stroke?: 
   if (line.kind === "line") return /^#[0-9a-f]{6}$/i.test(line.stroke ?? "") ? (line.stroke as string) : "#ffffff";
   if (line.kind === "aerial-new" && line.aerialMode === "work") return OVERLASH_PRESET.color;
   return linePreset(line.kind).color;
+}
+
+export function labelPaint(line: { kind: LineKind; aerialMode?: string; stroke?: string }): string {
+  if (line.kind === "drop") return "#a16207";
+  return linePaint(line);
 }
 
 export function lineOpacity(kind: LineKind): number {
@@ -463,12 +468,12 @@ export function plantTotals(
         if (ops.has("ol")) footage["aerial-overlash"] += spanFeet;
         const marked = (line.cableWork ?? []).some((work) => work?.op === "de" && work?.wreck === true) || pairs.some((pair) => pair.entry.cable !== "strand" && pair.work.op === "de" && pair.work.wreck === true);
         if (marked) wreck += spanFeet;
-        if (entries.some((entry) => entry.cable === "strand")) {
-          if (line.strandWreck) wreck += spanFeet;
-          else {
-            strand += spanFeet;
-            strandCable += spanFeet;
-          }
+        const strandCount = entries.filter((entry) => entry.cable === "strand").length;
+        const split = strandSplit(strandCount, line.strandWreck === true);
+        if (split.wrecks > 0) wreck += spanFeet * split.wrecks;
+        if (split.news > 0) {
+          strand += spanFeet * split.news;
+          strandCable += spanFeet * split.news;
         }
         if (!line.hideCable) {
           for (const pair of pairs) {
@@ -481,7 +486,8 @@ export function plantTotals(
       } else {
         footage["aerial-new"] += spanFeet;
         strandCable += spanFeet;
-        if (entries.some((entry) => entry.cable === "strand") && line.strandWreck) wreck += spanFeet;
+        const split = strandSplit(entries.filter((entry) => entry.cable === "strand").length, line.strandWreck === true);
+        if (split.wrecks > 0) wreck += spanFeet * split.wrecks;
         const bundle = entries.length >= 2 && entries.some((entry) => entry.cable === "fiber") && entries.some((entry) => entry.cable !== "fiber" && entry.cable !== "strand" && entry.cable !== "coax");
         if (bundle) footage["aerial-overlash"] += spanFeet;
         if (!line.hideCable) {

@@ -199,8 +199,21 @@
 }
 
 .leaflet-div-icon.ref-badge-wrap {
-  background: none;
-  border: none;
+  background: none !important;
+  border: none !important;
+  pointer-events: auto;
+}
+
+.ref-hit {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  display: flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  transform: translate(-50%, -50%);
 }
 
 .ref-badge {
@@ -209,17 +222,19 @@
   height: 22px;
   place-items: center;
   border-radius: 999px;
-  background: #fff;
+  background: transparent;
   color: #111113;
   font-family: var(--font-mono);
   font-size: 12px;
   font-weight: 800;
   line-height: 1;
-  box-shadow: 0 0 0 1.5px #111113;
+  border: 1.5px solid #fff;
+  -webkit-text-stroke: 3px #fff;
+  paint-order: stroke fill;
 }
 
 .ref-badge.is-selected {
-  box-shadow: 0 0 0 2px #fff, 0 0 0 4px #111113;
+  box-shadow: 0 0 0 2px #111113;
 }
 
 .leaflet-tooltip.object-label.size-lg {

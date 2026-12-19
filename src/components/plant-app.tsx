@@ -1618,16 +1618,8 @@ function AdvancedMenu({ tool, onTool, onOverlay, compact }) {
 	})] });
 }
 function setLineSlot(line, slot, id) {
-	let slot1 = slot === 1 ? line.slot1 === id ? "" : id : line.slot1;
-	let slot2 = slot === 2 ? line.slot2 === id ? "" : id : line.slot2;
-	if (id === "strand" && slot1 === "strand" && slot2 === "strand") {
-		if (slot === 1) slot2 = "";
-		else slot1 = "";
-	}
-	if (id === "coax" && slot1 === "coax" && slot2 === "coax") {
-		if (slot === 1) slot2 = "";
-		else slot1 = "";
-	}
+	const slot1 = slot === 1 ? line.slot1 === id ? "" : id : line.slot1;
+	const slot2 = slot === 2 ? line.slot2 === id ? "" : id : line.slot2;
 	usePlantStore.getState().updateLine(line.id, {
 		slot1,
 		slot2,
@@ -1635,6 +1627,12 @@ function setLineSlot(line, slot, id) {
 		emptyPipe: false,
 		strandOnly: false
 	});
+}
+function setCoaxTag(line, index, value) {
+	const coaxTags = [...line.coaxTags ?? []];
+	while (coaxTags.length <= index) coaxTags.push("");
+	coaxTags[index] = value.replace(/[^\w ./-]/g, "").slice(0, 6);
+	usePlantStore.getState().updateLine(line.id, { coaxTags });
 }
 function slotCableName(line, slot) {
 	const id = slot === 1 ? line.slot1 : line.slot2;
@@ -1658,7 +1656,14 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 				note ? /* @__PURE__ */ jsxs("div", {
 					className: "mt-2",
 					children: [
-						/* @__PURE__ */ jsx("p", { className: "text-xs text-muted-foreground", children: "Number location" }),
+						/* @__PURE__ */ jsx("textarea", {
+							className: cn(fieldClass, "min-h-16 resize-y"),
+							placeholder: "Instruction for this number",
+							value: note.text ?? "",
+							autoFocus: true,
+							onChange: (e) => usePlantStore.getState().updateNote(note.id, { text: e.target.value })
+						}),
+						/* @__PURE__ */ jsx("p", { className: "mt-2 text-xs text-muted-foreground", children: "Number location" }),
 						/* @__PURE__ */ jsx("div", {
 							className: "mt-1 flex flex-wrap gap-1",
 							children: [["top", "Top"], ["bottom", "Bottom"], ["left", "Left"], ["right", "Right"]].map(([side, label]) => /* @__PURE__ */ jsx("button", {
@@ -1668,7 +1673,7 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 								children: label
 							}, side))
 						}),
-						/* @__PURE__ */ jsxs("label", {
+						note.target?.type === "overlay" ? null : /* @__PURE__ */ jsxs("label", {
 							className: "mt-2 flex items-center gap-2 text-xs",
 							children: [/* @__PURE__ */ jsx("input", {
 								type: "checkbox",
@@ -1679,24 +1684,40 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 						}),
 						note.target?.type === "line" ? (() => {
 							const host = lines.find((item) => item.id === note.target?.id);
-							const count = host ? footageSpans(host.path, points.filter((item) => item.kind === "pedestal" || item.kind === "vault" || item.kind === "mdu" || item.kind === "pole").map((item) => item.position), host.splits ?? [], (host.dots ?? []).map((dot) => dot.at)).length : 0;
-							if (count < 2) return null;
-							const span = Math.max(0, Math.min(count - 1, note.span || 0));
+							const gear = points.filter((item) => item.kind === "pedestal" || item.kind === "vault" || item.kind === "mdu" || item.kind === "pole").map((item) => item.position);
+							const count = host ? footageSpans(host.path, gear, host.splits ?? [], (host.dots ?? []).map((dot) => dot.at)).length : 0;
+							const span = Math.max(0, Math.min(Math.max(count - 1, 0), note.span || 0));
+							const along = note.along === 0.25 || note.along === 0.75 ? note.along : 0.5;
 							return /* @__PURE__ */ jsxs("div", {
-								className: "mt-2 flex items-center gap-1",
+								className: "mt-2",
 								children: [
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: "rounded-[var(--radius-xs)] border border-border px-2 py-1 text-xs",
-										onClick: () => usePlantStore.getState().updateNote(note.id, { span: span - 1 }),
-										children: "←"
-									}),
-									/* @__PURE__ */ jsxs("span", { className: "text-xs text-muted-foreground", children: ["Span ", span + 1, " / ", count] }),
-									/* @__PURE__ */ jsx("button", {
-										type: "button",
-										className: "rounded-[var(--radius-xs)] border border-border px-2 py-1 text-xs",
-										onClick: () => usePlantStore.getState().updateNote(note.id, { span: span + 1 }),
-										children: "→"
+									count >= 2 ? /* @__PURE__ */ jsxs("div", {
+										className: "flex items-center gap-1",
+										children: [
+											/* @__PURE__ */ jsx("button", {
+												type: "button",
+												className: "rounded-[var(--radius-xs)] border border-border px-2 py-1 text-xs",
+												onClick: () => usePlantStore.getState().updateNote(note.id, { span: span - 1 }),
+												children: "←"
+											}),
+											/* @__PURE__ */ jsxs("span", { className: "text-xs text-muted-foreground", children: ["Span ", span + 1, " / ", count] }),
+											/* @__PURE__ */ jsx("button", {
+												type: "button",
+												className: "rounded-[var(--radius-xs)] border border-border px-2 py-1 text-xs",
+												onClick: () => usePlantStore.getState().updateNote(note.id, { span: span + 1 }),
+												children: "→"
+											})
+										]
+									}) : null,
+									/* @__PURE__ */ jsx("p", { className: "mt-2 text-xs text-muted-foreground", children: "Along span" }),
+									/* @__PURE__ */ jsx("div", {
+										className: "mt-1 flex flex-wrap gap-1",
+										children: [[0.25, "1/4"], [0.5, "1/2"], [0.75, "3/4"]].map(([value, label]) => /* @__PURE__ */ jsx("button", {
+											type: "button",
+											className: cn("rounded-[var(--radius-xs)] border px-2 py-1 text-xs", along === value ? "border-foreground bg-foreground text-background" : "border-border"),
+											onClick: () => usePlantStore.getState().updateNote(note.id, { along: value }),
+											children: label
+										}, label))
 									})
 								]
 							});
@@ -2228,7 +2249,7 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 						}),
 						cableChoices(line.kind).map((choice) => {
 							const count = line.cables.filter((id) => id === choice.id).length;
-							const cap = line.kind === "drop" ? 12 : 4;
+							const cap = choice.id === "strand" ? 2 : choice.id === "coax" ? 5 : line.kind === "drop" ? 12 : 4;
 							return /* @__PURE__ */ jsx("button", {
 								type: "button",
 								className: cn("rounded-[var(--radius-xs)] border px-2 py-1 text-xs", count > 0 ? "border-foreground bg-foreground text-background" : "border-border text-foreground"),
@@ -2238,9 +2259,8 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 											? count >= cap ? [] : Array.from({ length: count + 1 }, () => choice.id)
 											: [choice.id]
 										: cableChoices(line.kind).flatMap((item) => {
-											const n = item.id === "strand" || item.id === "coax"
-												? item.id === choice.id ? (count > 0 ? 0 : 1) : line.cables.includes(item.id) ? 1 : 0
-												: item.id === choice.id ? (count >= cap ? 0 : count + 1) : line.cables.filter((id) => id === item.id).length;
+											const itemCap = item.id === "strand" ? 2 : item.id === "coax" ? 5 : cap;
+											const n = item.id === choice.id ? (count >= itemCap ? 0 : count + 1) : line.cables.filter((id) => id === item.id).length;
 											return Array.from({ length: n }, () => item.id);
 										});
 									const kept = new Map<string, ("ug" | "width" | "share")[]>();
@@ -2267,12 +2287,18 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 										if (id === "fiber") keptCounts.push((line.fiberCounts?.[index] ?? "").replace(/\D/g, ""));
 									});
 									const fiberCounts = cables.map((id) => (id === "fiber" ? keptCounts.shift() ?? "" : ""));
+									const oldCoax = [];
+									line.cables.forEach((id, index) => {
+										if (id === "coax") oldCoax.push(line.coaxTags?.[index] || "");
+									});
+									const coaxTags = cables.map((id) => id === "coax" ? oldCoax.shift() ?? "" : "");
 									const cableWork = cables.map((id) => keptWork.get(id)?.shift() ?? { op: id === "strand" ? "" as const : line.kind === "aerial-new" && line.aerialMode === "work" ? "re" as const : "" as const, existing: true, wreck: false });
 									usePlantStore.getState().updateLine(line.id, {
 										cables,
 										pipeRoles,
 										cableWork,
 										fiberCounts,
+										coaxTags,
 										strandOnly: cables.length > 0 ? false : line.strandOnly
 									});
 								},
@@ -2289,7 +2315,7 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 				}),
 				line.kind !== "road" && !line.parallel ? /* @__PURE__ */ jsx("p", {
 					className: "mt-1 text-[10px] leading-tight text-muted-foreground",
-					children: line.kind === "drop" ? "One cable type. Tap again to add, up to 12." : "Tap a cable again to add another, up to 4."
+					children: line.kind === "drop" ? "One cable type. Tap again to add, up to 12." : "Tap again to add another. Strand up to 2, coax up to 5, other cables up to 4."
 				}) : null,
 				!line.parallel && pipeAccount(line.kind) && line.cables.length > 1 ? /* @__PURE__ */ jsx("div", {
 					className: "mt-2 space-y-1",
@@ -2297,7 +2323,7 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 						const id = line.cables[index];
 						const base = cableChoices(line.kind).find((choice) => choice.id === id)?.label ?? "";
 						const countText = id === "fiber" ? line.fiberCounts?.[index]?.trim() || line.fiberCount : "";
-						const name = id === "fiber" && countText ? `${countText}ct` : base;
+						const name = id === "coax" ? (line.coaxTags?.[index] || "").trim() || "Coax" : id === "fiber" && countText ? `${countText}ct` : base;
 						const bore = linePreset(line.kind).short;
 						return /* @__PURE__ */ jsxs("div", {
 							className: "flex items-center gap-1",
@@ -2330,7 +2356,7 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 						const id = line.cables[index];
 						const base = cableChoices(line.kind).find((choice) => choice.id === id)?.label ?? "";
 						const countText = id === "fiber" ? line.fiberCounts?.[index]?.trim() || line.fiberCount : "";
-						const name = id === "fiber" && countText ? `${countText}ct` : base;
+						const name = id === "coax" ? (line.coaxTags?.[index] || "").trim() || "Coax" : id === "fiber" && countText ? `${countText}ct` : base;
 						if (id === "strand") return null;
 						const setWork = (patch: Partial<typeof work>) => {
 							const cableWork = alignCableWork(line.cables.length, line.cableWork).map((item, i) => i === index ? { ...item, ...patch } : item);
@@ -2373,40 +2399,60 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 						}, `${id}-${index}`);
 					})
 				}) : null,
-				line.kind === "aerial-new" && (line.cables.includes("strand") || line.slot1 === "strand" || line.slot2 === "strand") ? /* @__PURE__ */ jsxs("div", {
-					className: "mt-2 flex items-center gap-1",
-					children: [/* @__PURE__ */ jsx("span", {
-						className: "w-12 text-[10px] text-muted-foreground",
-						children: "Strand"
-					}), [["new", "New"], ["wreck", "Wreck out"]].map(([id, label]) => /* @__PURE__ */ jsx("button", {
-						type: "button",
-						className: cn("rounded-[var(--radius-xs)] border px-2 py-1 text-xs", (line.strandWreck ? "wreck" : "new") === id ? "border-foreground bg-foreground text-background" : "border-border text-foreground"),
-						onClick: () => usePlantStore.getState().updateLine(line.id, { strandWreck: id === "wreck" }),
-						children: label
-					}, id))]
-				}) : null,
-				line.kind === "aerial-new" && (line.cables.includes("coax") || line.slot1 === "coax" || line.slot2 === "coax") ? /* @__PURE__ */ jsxs("div", {
-					className: "mt-2 space-y-1",
-					children: [/* @__PURE__ */ jsx("p", {
-						className: "text-[10px] text-muted-foreground",
-						children: "Generic coax"
-					}), /* @__PURE__ */ jsxs("div", {
-						className: "flex flex-wrap items-center gap-1",
-						children: [[["trunk", "Trunk"], ["feeder", "Feeder"]].map(([id, label]) => /* @__PURE__ */ jsx("button", {
-							type: "button",
-							className: cn("rounded-[var(--radius-xs)] border px-2 py-1 text-xs", (line.coaxTag || "") === id ? "border-foreground bg-foreground text-background" : "border-border text-foreground"),
-							onClick: () => usePlantStore.getState().updateLine(line.id, { coaxTag: line.coaxTag === id ? "" : id }),
-							children: label
-						}, id)), /* @__PURE__ */ jsx(Input, {
-							className: "h-7 w-20 px-2 text-xs",
-							maxLength: 6,
-							placeholder: "type",
-							"aria-label": "Coax type",
-							value: line.coaxTag === "trunk" || line.coaxTag === "feeder" ? "" : line.coaxTag || "",
-							onChange: (e) => usePlantStore.getState().updateLine(line.id, { coaxTag: e.target.value.replace(/[^\w ./-]/g, "").slice(0, 6) })
-						})]
-					})]
-				}) : null,
+				(() => {
+					const strandAt = line.kind !== "aerial-new" ? [] : line.parallel ? [line.slot1, line.slot2].flatMap((id, index) => id === "strand" ? [index] : []) : line.cables.flatMap((id, index) => id === "strand" ? [index] : []);
+					if (strandAt.length === 0) return null;
+					return /* @__PURE__ */ jsx("div", {
+						className: "mt-2 space-y-1",
+						children: strandAt.map((cableIndex, order) => {
+							const wreck = strandAt.length > 1 ? order === 0 ? line.strandWreck === true : line.strandWreck !== true : line.strandWreck === true;
+							return /* @__PURE__ */ jsxs("div", {
+								className: "flex items-center gap-1",
+								children: [/* @__PURE__ */ jsx("span", {
+									className: "w-14 text-[10px] text-muted-foreground",
+									children: strandAt.length > 1 ? `Strand ${order + 1}` : "Strand"
+								}), [["new", "New"], ["wreck", "Wreck out"]].map(([id, label]) => /* @__PURE__ */ jsx("button", {
+									type: "button",
+									className: cn("rounded-[var(--radius-xs)] border px-2 py-1 text-xs", (wreck ? "wreck" : "new") === id ? "border-foreground bg-foreground text-background" : "border-border text-foreground"),
+									onClick: () => usePlantStore.getState().updateLine(line.id, { strandWreck: strandAt.length > 1 && order === 1 ? id !== "wreck" : id === "wreck" }),
+									children: label
+								}, id))]
+							}, cableIndex);
+						})
+					});
+				})(),
+				(() => {
+					const coaxAt = line.kind !== "aerial-new" ? [] : line.parallel ? [line.slot1, line.slot2].flatMap((id, index) => id === "coax" ? [index] : []) : line.cables.flatMap((id, index) => id === "coax" ? [index] : []);
+					if (coaxAt.length === 0) return null;
+					return /* @__PURE__ */ jsx("div", {
+						className: "mt-2 space-y-1",
+						children: coaxAt.map((index, order) => {
+							const tag = line.coaxTags?.[index] || "";
+							return /* @__PURE__ */ jsxs("div", {
+								className: "space-y-1",
+								children: [/* @__PURE__ */ jsx("p", {
+									className: "text-[10px] text-muted-foreground",
+									children: coaxAt.length > 1 ? `Coax ${order + 1}` : "Generic coax"
+								}), /* @__PURE__ */ jsxs("div", {
+									className: "flex flex-wrap items-center gap-1",
+									children: [[["trunk", "Trunk"], ["feeder", "Feeder"]].map(([id, label]) => /* @__PURE__ */ jsx("button", {
+										type: "button",
+										className: cn("rounded-[var(--radius-xs)] border px-2 py-1 text-xs", tag === id ? "border-foreground bg-foreground text-background" : "border-border text-foreground"),
+										onClick: () => setCoaxTag(line, index, tag === id ? "" : id),
+										children: label
+									}, id)), /* @__PURE__ */ jsx(Input, {
+										className: "h-7 w-20 px-2 text-xs",
+										maxLength: 6,
+										placeholder: "type",
+										"aria-label": `Coax ${order + 1} type`,
+										value: tag === "trunk" || tag === "feeder" ? "" : tag,
+										onChange: (e) => setCoaxTag(line, index, e.target.value)
+									})]
+								})]
+							}, index);
+						})
+					});
+				})(),
 				line.kind === "ug-pull" && !line.parallel && line.cables.length > 1 ? /* @__PURE__ */ jsxs("label", {
 					className: "mt-2 flex items-center gap-2 text-xs",
 					children: [/* @__PURE__ */ jsx("input", {
@@ -2840,6 +2886,11 @@ function Inspector({ line, point, polygon, overlay, note, frame, board, callout 
 			}), /* @__PURE__ */ jsx("p", {
 				className: "mt-2 text-xs text-muted-foreground",
 				children: "Drag the image to move it. Corners resize it."
+			}), /* @__PURE__ */ jsx("button", {
+				type: "button",
+				className: "mt-2 w-full rounded-[var(--radius-xs)] border border-border px-2 py-1 text-xs",
+				onClick: () => usePlantStore.getState().addRef({ type: "overlay", id: overlay.id }),
+				children: "Add ref · pdf only"
 			})] }) : null,
 			/* @__PURE__ */ jsxs(Button, {
 				variant: "secondary",

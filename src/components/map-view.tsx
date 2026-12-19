@@ -6,7 +6,7 @@ import "leaflet/dist/leaflet.css";
 import { usePlantStore } from "@/lib/store";
 import { MapChrome } from "@/components/map-chrome";
 import { lineLabelBitmap } from "@/lib/kml";
-import { canResize, isLineTool, isPointTool, isSnapTarget, joinsAtEnds, lineOpacity, linePaint, linePreset, lineWidth, lineWeightOf, objectScale, pedestalDir, pedestalPixels, pointLabelColor, tintHex, vaultPixels } from "@/lib/presets";
+import { canResize, isLineTool, isPointTool, isSnapTarget, joinsAtEnds, labelPaint, lineOpacity, linePaint, linePreset, lineWidth, lineWeightOf, objectScale, pedestalDir, pedestalPixels, pointLabelColor, tintHex, vaultPixels } from "@/lib/presets";
 import {
   constrainCardinal,
   footageSpans,
@@ -493,7 +493,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
     };
     const onClick = (e: L.LeafletMouseEvent) => {
       const raw = e.originalEvent?.target;
-      if (raw instanceof Element && raw.closest("[data-board-shot], [data-frame-id], [data-frame-edge]")) return;
+      if (raw instanceof Element && raw.closest("[data-board-shot], [data-frame-id], [data-frame-edge], .ref-badge, .ref-badge-wrap, .leaflet-marker-icon")) return;
       if (Date.now() < gestureUntil) return;
       const s = usePlantStore.getState();
       const ll = { lat: e.latlng.lat, lng: e.latlng.lng };
@@ -977,6 +977,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
     for (const line of lines) {
       const preset = linePreset(line.kind);
       const paint = linePaint(line);
+      const ink = labelPaint(line);
       const selected = selection?.type === "line" && selection.id === line.id;
       const latlngs = line.path.map((p) => [p.lat, p.lng] as [number, number]);
       const hit = L.polyline(latlngs, {
@@ -1104,7 +1105,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
             interactive: false,
           }).addTo(group);
           L.marker([at.lat, at.lng], {
-            icon: footageIcon(footage, detail, paint, true, false, size, 0),
+            icon: footageIcon(footage, detail, ink, true, false, size, 0),
             interactive: tool === "select",
             keyboard: false,
             zIndexOffset: 400,
@@ -1121,7 +1122,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
         const offsetFt = mid ? Math.max(8, haversineFeet(mid, { lat: shifted.lat, lng: shifted.lng })) : 8;
         const line1At = line.parallel ? offsetBeside(span.labelAt, span.from, span.to, offsetFt * 0.35, -1) : span.labelAt;
         L.marker([line1At.lat, line1At.lng], {
-          icon: footageIcon(footage, span.showCable ? parts.detail : "", paint, labelPlate, false, size, labelTurn(map, span.from, span.to, text, size)),
+          icon: footageIcon(footage, span.showCable ? parts.detail : "", ink, labelPlate, false, size, labelTurn(map, span.from, span.to, text, size)),
           interactive: false,
           keyboard: false,
           zIndexOffset: 400,
@@ -1140,7 +1141,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
           if (tag1) {
             const at = offsetBeside(frame1.at, frame1.from, frame1.to, offsetFt * 0.35, -1);
             L.marker([at.lat, at.lng], {
-              icon: footageIcon(tag1, "", paint, labelPlate, true, line.labelSize || "md", labelTurn(map, frame1.from, frame1.to, tag1, line.labelSize || "md")),
+              icon: footageIcon(tag1, "", ink, labelPlate, true, line.labelSize || "md", labelTurn(map, frame1.from, frame1.to, tag1, line.labelSize || "md")),
               interactive: false,
               keyboard: false,
               zIndexOffset: 390,
@@ -1149,7 +1150,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
           if (tag2) {
             const at = offsetBeside(frame2.at, frame2.from, frame2.to, offsetFt, 1);
             L.marker([at.lat, at.lng], {
-              icon: footageIcon(tag2, "", tintHex(paint, 0.42), labelPlate, true, line.labelSize || "md", labelTurn(map, frame2.from, frame2.to, tag2, line.labelSize || "md")),
+              icon: footageIcon(tag2, "", tintHex(ink, 0.42), labelPlate, true, line.labelSize || "md", labelTurn(map, frame2.from, frame2.to, tag2, line.labelSize || "md")),
               interactive: false,
               keyboard: false,
               zIndexOffset: 390,
@@ -1323,22 +1324,23 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
             [note.anchor.lat, note.anchor.lng],
             [note.at.lat, note.at.lng],
           ],
-          { color: "#f5d90a", weight: 1.25, dashArray: "2 3", interactive: false },
+          { color: "#ffffff", weight: 1.75, dashArray: "1 4", lineCap: "round", interactive: false },
         ).addTo(group);
       }
       const marker = L.marker([note.at.lat, note.at.lng], {
         draggable: selected,
         keyboard: false,
+        bubblingMouseEvents: false,
         zIndexOffset: 1400,
         icon: L.divIcon({
           className: "ref-badge-wrap",
-          html: `<span class="ref-badge${selected ? " is-selected" : ""}">${note.n}</span>`,
+          html: `<span class="ref-hit"><span class="ref-badge${selected ? " is-selected" : ""}">${note.n}</span></span>`,
           iconSize: [22, 22],
           iconAnchor: [11, 11],
         }),
       });
       marker.on("click", (e) => {
-        L.DomEvent.stopPropagation(e);
+        L.DomEvent.stop(e);
         usePlantStore.getState().select({ type: "note", id: note.id });
       });
       if (selected) {
@@ -1440,7 +1442,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
       if (draft.path.length >= 2 && draft.kind !== "road") {
         for (const span of footageSpans(draft.path, gearPoints(points))) {
           L.marker([span.labelAt.lat, span.labelAt.lng], {
-            icon: footageIcon(formatFootageLabel(span.feet), "", linePreset(draft.kind).color, labelPlate),
+            icon: footageIcon(formatFootageLabel(span.feet), "", labelPaint({ kind: draft.kind }), labelPlate),
             interactive: false,
           }).addTo(group);
         }
@@ -1451,7 +1453,7 @@ export function MapView({ basemap }: { basemap: "satellite" | "streets" }) {
           const feet = haversineFeet(last, tip);
           if (feet >= 1) {
             L.marker([(last.lat + tip.lat) / 2, (last.lng + tip.lng) / 2], {
-              icon: footageIcon(formatFootageLabel(feet), "", draft.kind === "line" ? lineInk.color : linePreset(draft.kind).color, labelPlate),
+              icon: footageIcon(formatFootageLabel(feet), "", draft.kind === "line" ? lineInk.color : labelPaint({ kind: draft.kind }), labelPlate),
               interactive: false,
               zIndexOffset: 1200,
             }).addTo(group);

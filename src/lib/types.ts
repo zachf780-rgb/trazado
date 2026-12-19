@@ -95,7 +95,7 @@ export interface LineFeature {
   aerialMode: AerialMode;
   strandOnly: boolean;
   strandWreck: boolean;
-  coaxTag: string;
+  coaxTags: string[];
   workOps: AerialOp[];
   cableWork: CableWork[];
   wreckOut: boolean;
@@ -164,7 +164,8 @@ export interface NoteRef {
   text: string;
   side: LabelSide;
   span: number;
-  target: { type: "line" | "point"; id: string } | null;
+  along: number;
+  target: { type: "line" | "point" | "overlay"; id: string } | null;
 }
 
 export interface NoteBoard {

@@ -17,6 +17,7 @@ import {
   ALL_LINE_PRESETS,
   ALL_POINT_PRESETS,
   linePaint,
+  labelPaint,
   lineWidth,
   lineWeightOf,
   pointIconScale,
@@ -922,7 +923,7 @@ ${slashXml(slashMarks(path))}`;
           .map((span, index) => {
             const shownFeet = spanShownFeet(span.feet, measured, shown);
             const parts = spanParts(shownFeet, line);
-            const paint = linePaint(line);
+            const paint = labelPaint(line);
             const hex = paint;
             const size = cableLabelSize(line.labelSize);
             const footage = line.hideFootage ? "" : parts.footage;
@@ -944,7 +945,7 @@ ${slashXml(slashMarks(path))}`;
             ? ""
             : objectSpans(line.path, gear, [...(line.splits ?? []), ...(line.dots ?? []).map((dot) => dot.at)])
                 .map((span) => {
-                  const paint = linePaint(line);
+                  const paint = labelPaint(line);
                   const hex = paint;
                   const twinHex = tintHex(hex, 0.42);
                   const size = cableLabelSize(line.labelSize);
@@ -1015,7 +1016,7 @@ ${slashXml(slashMarks(path))}`;
           line.aerialMode === "work" ? `<Data name="aerialMode"><value>work</value></Data>` : "",
           line.strandOnly ? `<Data name="strandOnly"><value>1</value></Data>` : "",
           line.strandWreck ? `<Data name="strandWreck"><value>1</value></Data>` : "",
-          line.coaxTag ? `<Data name="coaxTag"><value>${escapeXml(line.coaxTag)}</value></Data>` : "",
+          line.coaxTags?.some((tag) => tag) ? `<Data name="coaxTags"><value>${escapeXml(line.coaxTags.join("|"))}</value></Data>` : "",
           (line.workOps ?? []).length > 0 ? `<Data name="workOps"><value>${line.workOps.join(",")}</value></Data>` : "",
           (line.cableWork ?? []).length > 0 ? `<Data name="cableWork"><value>${line.cableWork.map((work) => `${work.op || "-"}:${work.existing ? 1 : 0}:${work.wreck ? 1 : 0}`).join(",")}</value></Data>` : "",
           line.wreckOut ? `<Data name="wreckOut"><value>1</value></Data>` : "",
@@ -1640,7 +1641,7 @@ export async function parsePlantFile(file: File): Promise<
         aerialMode: dataValue(pm, "aerialMode") === "work" || kind === "aerial-overlash" ? "work" : "new",
         strandOnly: dataValue(pm, "strandOnly") === "1",
         strandWreck: dataValue(pm, "strandWreck") === "1",
-        coaxTag: dataValue(pm, "coaxTag").replace(/[^\w ./-]/g, "").slice(0, 6),
+        coaxTags: (dataValue(pm, "coaxTags") || dataValue(pm, "coaxTag")).split("|").map((tag) => tag.replace(/[^\w ./-]/g, "").slice(0, 6)).filter((tag, index, all) => tag || index < all.length),
         workOps: dataValue(pm, "workOps").split(",").filter((op): op is "de" | "re" | "ol" => op === "de" || op === "re" || op === "ol"),
         cableWork: dataValue(pm, "cableWork").split(",").filter(Boolean).map((part) => {
           const [op, existing, wreck] = part.split(":");
